@@ -1,6 +1,20 @@
 import AVFoundation
 import Foundation
 
+// Computes a one-time per-sound gain correction so every sound plays back at roughly the same
+// perceived loudness at 100% user volume, without manual per-sound volume tuning.
+//
+// gain = min(rawGain, peakSafeGain, gainCeiling):
+//   - rawGain: brings the buffer's RMS level to targetDBFS.
+//   - peakSafeGain: caps rawGain so the buffer's peak sample can't exceed 0 dBFS (clipping) even
+//     at the volume slider's maximum, not just at 100% — peak * gain * userVolume <= 1.0 holds for
+//     any userVolume in 0...maxUserVolume, since gain <= peakSafeGain regardless of which term wins.
+//   - gainCeiling: absolute cap so a near-silent/noise-floor buffer isn't boosted absurdly.
+// Buffers at or below rmsEpsilon are treated as silence and left untouched (gain = 1.0).
+//
+// Trade-off: for sounds where peakSafeGain is the binding term, the corrected sound lands below
+// targetDBFS at 100% volume (not just above 100%) — headroom across the full slider range is
+// prioritized over exact loudness matching for that subset of sounds.
 enum SoundNormalization {
     static let targetDBFS = -20.0
     static let maxUserVolume = 1.5
