@@ -108,7 +108,7 @@ final class SoundLibrary {
 
     func updateVolume(id: UUID, volume: Double) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-        let clamped = min(max(volume, 0), 1.5)
+        let clamped = min(max(volume, 0), SoundNormalization.maxUserVolume)
         entries[index].volume = clamped
         persist()
 

@@ -19,7 +19,7 @@ enum SoundNormalization {
         let rawGain = pow(10, (targetDBFS - rmsDBFS) / 20)
         let peakSafeGain = peak > 0 ? 1.0 / (peak * maxUserVolume) : Double.infinity
 
-        return min(min(rawGain, peakSafeGain), gainCeiling)
+        return min(rawGain, peakSafeGain, gainCeiling)
     }
 
     private static func measure(buffer: AVAudioPCMBuffer) -> (rms: Double, peak: Double) {
