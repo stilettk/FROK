@@ -17,7 +17,7 @@ Final mixer gain for a sound = `userVolume × normalizationGain`
 - **`userVolume`** — existing `SoundEntry.volume`, 0.0–1.5, set via the existing UI slider. Unchanged.
 - **`normalizationGain`** — new, computed once per sound from the decoded audio buffer, corrects for the sound's natural loudness relative to a fixed target. Invisible to the user.
 
-No additional clamp is applied to the product — each factor is already bounded on its own (see below), so multiplying them can't produce runaway values.
+No additional clamp is applied to the product at playback time. Instead, `normalizationGain`'s own computation (below) already accounts for the full `userVolume` range (0–1.5), so the product is guaranteed not to clip regardless of slider position.
 
 ### Data model
 
@@ -38,14 +38,25 @@ targetDBFS = -20.0                                  // fixed constant, tuned for
 rawGain = 10^((targetDBFS - rmsDBFS) / 20)
 
 peak = max(|sample|) across the buffer
-peakSafeGain = peak > 0 ? (1.0 / peak) : rawGain    // don't let the corrected peak exceed 0 dBFS (clipping)
+maxUserVolume = 1.5                                 // matches the existing 0–150% slider ceiling
+peakSafeGain = peak > 0 ? 1.0 / (peak * maxUserVolume) : Double.infinity
+                                                     // caps normalizationGain so that even at the
+                                                     // slider's max (150%), peak*normalizationGain*userVolume
+                                                     // can't exceed 1.0 (0 dBFS) — not just at 100%
 
 gain = min(rawGain, peakSafeGain)
 gain = min(gain, 4.0)                               // absolute ceiling — don't blow up near-silent/noise-floor files
+
+// NOTE: rms == 0 makes rmsDBFS == -infinity and rawGain == +infinity above; this is intentional
+// and safe (Double handles it, no crash) *because* the epsilon override below always runs last
+// and replaces it. Do not hoist this check earlier — that would remove the guarantee that the
+// infinite intermediate value never escapes this function.
 if rms < epsilon { gain = 1.0 }                     // effectively silent buffer — leave untouched
 ```
 
-`targetDBFS = -20.0`, ceiling `= 4.0`, and `epsilon = 1e-4` (~ -80 dBFS) are named constants in code, not user-configurable.
+`targetDBFS = -20.0`, `maxUserVolume = 1.5`, ceiling `= 4.0`, and `epsilon = 1e-4` (~ -80 dBFS) are named constants in code, not user-configurable.
+
+**Known limitation:** RMS is computed over the entire buffer, including any leading/trailing silence. For clips with a long pause or tail, this understates perceived loudness relative to the clip's actual sounding portion and can over-boost `normalizationGain` for that sound. Acceptable for short SFX clips (this library's use case); not addressed here — a fix would require silence-trimming or windowed RMS, which is out of scope.
 
 ### Where it plugs in
 
