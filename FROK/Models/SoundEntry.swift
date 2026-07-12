@@ -6,6 +6,7 @@ struct SoundEntry: Identifiable, Equatable {
     var bookmarkData: Data
     var bundledResourceName: String?
     var volume: Double
+    var normalizationGain: Double?
     var hotkey: SoundHotkey?
     var playbackMode: SoundPlaybackMode
     var loadStatus: SoundLoadStatus
@@ -17,6 +18,7 @@ struct SoundEntry: Identifiable, Equatable {
         bookmarkData: Data,
         bundledResourceName: String? = nil,
         volume: Double = 1.0,
+        normalizationGain: Double? = nil,
         hotkey: SoundHotkey? = nil,
         playbackMode: SoundPlaybackMode = .oneShot,
         loadStatus: SoundLoadStatus = .loading,
@@ -27,6 +29,7 @@ struct SoundEntry: Identifiable, Equatable {
         self.bookmarkData = bookmarkData
         self.bundledResourceName = bundledResourceName
         self.volume = volume
+        self.normalizationGain = normalizationGain
         self.hotkey = hotkey
         self.playbackMode = playbackMode
         self.loadStatus = loadStatus
@@ -40,6 +43,7 @@ struct StoredSoundEntry: Codable, Equatable {
     var bookmarkData: Data
     var bundledResourceName: String?
     var volume: Double
+    var normalizationGain: Double?
     var hotkey: SoundHotkey?
     var playbackMode: SoundPlaybackMode
 
@@ -50,13 +54,15 @@ struct StoredSoundEntry: Codable, Equatable {
         volume: Double,
         hotkey: SoundHotkey?,
         playbackMode: SoundPlaybackMode = .oneShot,
-        bundledResourceName: String? = nil
+        bundledResourceName: String? = nil,
+        normalizationGain: Double? = nil
     ) {
         self.id = id
         self.alias = alias
         self.bookmarkData = bookmarkData
         self.bundledResourceName = bundledResourceName
         self.volume = volume
+        self.normalizationGain = normalizationGain
         self.hotkey = hotkey
         self.playbackMode = playbackMode
     }
@@ -68,6 +74,7 @@ struct StoredSoundEntry: Codable, Equatable {
         bookmarkData = try container.decode(Data.self, forKey: .bookmarkData)
         bundledResourceName = try container.decodeIfPresent(String.self, forKey: .bundledResourceName)
         volume = try container.decode(Double.self, forKey: .volume)
+        normalizationGain = try container.decodeIfPresent(Double.self, forKey: .normalizationGain)
         hotkey = try container.decodeIfPresent(SoundHotkey.self, forKey: .hotkey)
         playbackMode = try container.decodeIfPresent(SoundPlaybackMode.self, forKey: .playbackMode) ?? .hold
     }
@@ -82,7 +89,8 @@ extension SoundEntry {
             volume: volume,
             hotkey: hotkey,
             playbackMode: playbackMode,
-            bundledResourceName: bundledResourceName
+            bundledResourceName: bundledResourceName,
+            normalizationGain: normalizationGain
         )
     }
 
@@ -93,6 +101,7 @@ extension SoundEntry {
             bookmarkData: stored.bookmarkData,
             bundledResourceName: stored.bundledResourceName,
             volume: stored.volume,
+            normalizationGain: stored.normalizationGain,
             hotkey: stored.hotkey,
             playbackMode: stored.playbackMode,
             loadStatus: .loading,
