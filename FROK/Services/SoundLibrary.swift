@@ -112,8 +112,9 @@ final class SoundLibrary {
         entries[index].volume = clamped
         persist()
 
+        let gain = Self.effectiveGain(volume: clamped, normalizationGain: entries[index].normalizationGain)
         for playback in activePlaybacks where playback.entryID == id {
-            applyPlaybackVolume(clamped, to: playback.mixerNode)
+            applyPlaybackVolume(gain, to: playback.mixerNode)
         }
     }
 
@@ -300,16 +301,23 @@ final class SoundLibrary {
         guard let index = entries.firstIndex(where: { $0.id == entryID }) else { return }
 
         entries[index].loadStatus = .loading
+        let needsNormalization = entries[index].normalizationGain == nil
 
         do {
             let url = try resolveAndAccessURL(for: entryID)
-            let buffer = try await Task.detached(priority: .userInitiated) {
-                try Self.loadPCMBuffer(from: url)
+            let (buffer, computedGain) = try await Task.detached(priority: .userInitiated) {
+                let buffer = try Self.loadPCMBuffer(from: url)
+                let gain = needsNormalization ? SoundNormalization.analyze(buffer: buffer) : nil
+                return (buffer, gain)
             }.value
 
             guard let currentIndex = entries.firstIndex(where: { $0.id == entryID }) else { return }
             buffers[entryID] = buffer
             entries[currentIndex].loadStatus = .loaded
+            if let computedGain {
+                entries[currentIndex].normalizationGain = computedGain
+                persist()
+            }
         } catch {
             guard let currentIndex = entries.firstIndex(where: { $0.id == entryID }) else { return }
             entries[currentIndex].loadStatus = .failed(error.localizedDescription)
@@ -367,17 +375,17 @@ final class SoundLibrary {
             stopPlaybacks(for: id, manualFromUI: false)
         }
 
-        let volume = entries[index].volume
+        let gain = Self.effectiveGain(volume: entries[index].volume, normalizationGain: entries[index].normalizationGain)
 
         do {
-            try startPlayback(entryID: id, buffer: buffer, volume: volume)
+            try startPlayback(entryID: id, buffer: buffer, gain: gain)
         } catch {
             Logger.frok.error("Failed to play sound: \(error.localizedDescription, privacy: .public)")
         }
     }
 
-    private func applyPlaybackVolume(_ volume: Double, to mixerNode: AVAudioMixerNode) {
-        mixerNode.outputVolume = Float(min(max(volume, 0), 1.5))
+    private func applyPlaybackVolume(_ gain: Double, to mixerNode: AVAudioMixerNode) {
+        mixerNode.outputVolume = Float(gain)
     }
 
     private func ensureEngineRunning() throws {
@@ -408,7 +416,7 @@ final class SoundLibrary {
         }
     }
 
-    private func startPlayback(entryID: UUID, buffer: AVAudioPCMBuffer, volume: Double) throws {
+    private func startPlayback(entryID: UUID, buffer: AVAudioPCMBuffer, gain: Double) throws {
         let playerNode = AVAudioPlayerNode()
         let mixerNode = AVAudioMixerNode()
 
@@ -421,7 +429,7 @@ final class SoundLibrary {
 
         try ensureEngineRunning()
 
-        applyPlaybackVolume(volume, to: mixerNode)
+        applyPlaybackVolume(gain, to: mixerNode)
 
         let playback = ActivePlayback(entryID: entryID, playerNode: playerNode, mixerNode: mixerNode)
         activePlaybacks.append(playback)
@@ -556,6 +564,10 @@ final class SoundLibrary {
             return frameLength * bytesPerFrame
         }
         return frameLength * bytesPerFrame * Int(buffer.format.channelCount)
+    }
+
+    private static func effectiveGain(volume: Double, normalizationGain: Double?) -> Double {
+        volume * (normalizationGain ?? 1.0)
     }
 
     private func uniqueAlias(for base: String) -> String {
