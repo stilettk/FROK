@@ -58,6 +58,8 @@ if rms < epsilon { gain = 1.0 }                     // effectively silent buffer
 
 **Known limitation:** RMS is computed over the entire buffer, including any leading/trailing silence. For clips with a long pause or tail, this understates perceived loudness relative to the clip's actual sounding portion and can over-boost `normalizationGain` for that sound. Acceptable for short SFX clips (this library's use case); not addressed here — a fix would require silence-trimming or windowed RMS, which is out of scope.
 
+**Trade-off accepted:** for sounds where `peakSafeGain` is the binding constraint (i.e. `gain = peakSafeGain < rawGain`), the sound lands *below* `targetDBFS` at 100% volume, not just below it above 100% — reserving headroom for the full slider range costs ~3.5 dB (a factor of `maxUserVolume` = 1.5) of unification accuracy for those specific sounds at the default setting. Non-peak-limited sounds still land exactly on target at 100%. Clipping-free behavior across the whole slider is treated as more important than exact loudness matching for this subset of sounds.
+
 ### Where it plugs in
 
 - `SoundLibrary.preload(entryID:)`: after decoding the buffer, if `entries[index].normalizationGain == nil`, compute it from the same buffer and persist (`persist()`) so it's calculated exactly once, ever, per sound — including for sounds that existed before this feature shipped (they backfill lazily on their next preload, which already happens for every entry at launch).
