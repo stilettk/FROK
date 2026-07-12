@@ -31,7 +31,9 @@ No additional clamp is applied to the product at playback time. Instead, `normal
 Runs once per sound, inside the existing off-main-thread preload path (`SoundLibrary.preload` → `Task.detached` that already decodes the `AVAudioPCMBuffer`). Computed alongside buffer decoding so it costs nothing extra on top of the existing async preload:
 
 ```
-rms = sqrt(mean(sample²))                          // across all frames/channels in the buffer
+if rms < epsilon { return 1.0 }                     // effectively silent buffer — leave untouched,
+                                                     // and guarantees rmsDBFS/rawGain below never see rms == 0
+
 rmsDBFS = 20 * log10(rms)
 targetDBFS = -20.0                                  // fixed constant, tuned for short SFX clips
 
@@ -46,13 +48,9 @@ peakSafeGain = peak > 0 ? 1.0 / (peak * maxUserVolume) : Double.infinity
 
 gain = min(rawGain, peakSafeGain)
 gain = min(gain, 4.0)                               // absolute ceiling — don't blow up near-silent/noise-floor files
-
-// NOTE: rms == 0 makes rmsDBFS == -infinity and rawGain == +infinity above; this is intentional
-// and safe (Double handles it, no crash) *because* the epsilon override below always runs last
-// and replaces it. Do not hoist this check earlier — that would remove the guarantee that the
-// infinite intermediate value never escapes this function.
-if rms < epsilon { gain = 1.0 }                     // effectively silent buffer — leave untouched
 ```
+
+The epsilon check runs *first* and returns early — this is the idiomatic Swift shape (a `guard`) and it means `rmsDBFS`/`rawGain` are never even computed for a silent buffer, rather than being computed as `±infinity` and then overridden. (An earlier draft of this spec had the check last, relying on `Double` tolerating `±infinity` intermediates safely — also correct, but the early-return shape is simpler to reason about and is what the implementation uses.)
 
 `targetDBFS = -20.0`, `maxUserVolume = 1.5`, ceiling `= 4.0`, and `epsilon = 1e-4` (~ -80 dBFS) are named constants in code, not user-configurable.
 
