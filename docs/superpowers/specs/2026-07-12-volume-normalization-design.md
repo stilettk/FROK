@@ -1,0 +1,71 @@
+# Volume normalization design
+
+## Problem
+
+Sounds in FROK's library have wildly different natural loudness (e.g. `quack.mp3` vs `air-horn.mp3`). Today the only volume control is `SoundEntry.volume` (0–150%, user-set per sound), so users have to manually re-tune volume for every sound they add to make them feel comparable. There is no correction based on the sound's actual content.
+
+## Goal
+
+At the default volume setting (100%), every sound should play back at roughly the same *perceived* loudness — a fixed baseline — regardless of how loud/quiet the source file is. This must be fully automatic and invisible: no new UI, no user-facing controls, no change to the existing 0–150% volume slider's meaning.
+
+## Design
+
+### Two independent gain factors
+
+Final mixer gain for a sound = `userVolume × normalizationGain`
+
+- **`userVolume`** — existing `SoundEntry.volume`, 0.0–1.5, set via the existing UI slider. Unchanged.
+- **`normalizationGain`** — new, computed once per sound from the decoded audio buffer, corrects for the sound's natural loudness relative to a fixed target. Invisible to the user.
+
+No additional clamp is applied to the product — each factor is already bounded on its own (see below), so multiplying them can't produce runaway values.
+
+### Data model
+
+- `SoundEntry.normalizationGain: Double?` (runtime)
+- `StoredSoundEntry.normalizationGain: Double?` (persisted via `SoundPersistence`)
+- `nil` means "not yet computed" — this is how existing (pre-feature) persisted entries are distinguished from entries that were computed and legitimately landed on `1.0`.
+- `StoredSoundEntry.init(from:)` decodes this with `decodeIfPresent` so old `UserDefaults` records without the key decode to `nil` (no migration step needed, consistent with how `playbackMode` already defaults for legacy records).
+
+### Computation algorithm
+
+Runs once per sound, inside the existing off-main-thread preload path (`SoundLibrary.preload` → `Task.detached` that already decodes the `AVAudioPCMBuffer`). Computed alongside buffer decoding so it costs nothing extra on top of the existing async preload:
+
+```
+rms = sqrt(mean(sample²))                          // across all frames/channels in the buffer
+rmsDBFS = 20 * log10(rms)
+targetDBFS = -20.0                                  // fixed constant, tuned for short SFX clips
+
+rawGain = 10^((targetDBFS - rmsDBFS) / 20)
+
+peak = max(|sample|) across the buffer
+peakSafeGain = peak > 0 ? (1.0 / peak) : rawGain    // don't let the corrected peak exceed 0 dBFS (clipping)
+
+gain = min(rawGain, peakSafeGain)
+gain = min(gain, 4.0)                               // absolute ceiling — don't blow up near-silent/noise-floor files
+if rms < epsilon { gain = 1.0 }                     // effectively silent buffer — leave untouched
+```
+
+`targetDBFS = -20.0`, ceiling `= 4.0`, and `epsilon = 1e-4` (~ -80 dBFS) are named constants in code, not user-configurable.
+
+### Where it plugs in
+
+- `SoundLibrary.preload(entryID:)`: after decoding the buffer, if `entries[index].normalizationGain == nil`, compute it from the same buffer and persist (`persist()`) so it's calculated exactly once, ever, per sound — including for sounds that existed before this feature shipped (they backfill lazily on their next preload, which already happens for every entry at launch).
+- `SoundLibrary.startPlayback` / `applyPlaybackVolume`: multiply `userVolume` by `entry.normalizationGain ?? 1.0` when setting `mixerNode.outputVolume`.
+- `SoundLibrary.updateVolume`: same combined multiply when live-updating volume on already-active playbacks.
+
+This applies uniformly to bundled sounds and user-added sounds, since both go through the same `preload` path.
+
+### Non-goals
+
+- No UI indicator, badge, or manual "renormalize" control.
+- No per-sound opt-out — normalization is always on.
+- No true perceptual/LUFS loudness model (K-weighting etc.) — plain RMS is the approximation, chosen as materially better than peak-only for this use case without the complexity of full loudness standards.
+
+## Verification plan
+
+No test target exists in this project (see `CLAUDE.md`) — verification is manual:
+
+1. Build Debug, run the app.
+2. Add/inspect two contrasting bundled sounds (e.g. `quack.mp3`, quiet, vs `air-horn.mp3`, loud) and confirm they play back at comparable loudness at the default 100% volume.
+3. Confirm the 0–150% slider still behaves as a relative adjustment on top of the corrected baseline (turning it up/down still scales loudness as before).
+4. Simulate the pre-feature state (a `StoredSoundEntry` blob without `normalizationGain`) and confirm it gets a computed value written back after the next preload, with no user action required.
